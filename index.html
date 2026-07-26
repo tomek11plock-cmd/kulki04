@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Drewniany Tor Kulek</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{
+    margin:0;width:100%;height:100%;overflow:hidden;
+    background:#ddd6ca;font-family:Arial,Helvetica,sans-serif;
+    touch-action:none;user-select:none;-webkit-user-select:none
+  }
+  #game{position:fixed;inset:0;width:100vw;height:100dvh;background:linear-gradient(#f3efe8,#d9d2c6)}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .hud{
+    position:fixed;z-index:10;left:50%;top:8px;transform:translateX(-50%);
+    display:flex;gap:8px;align-items:center;justify-content:center;width:96vw;pointer-events:none
+  }
+  .pill{
+    background:rgba(255,255,255,.94);border:2px solid rgba(100,65,35,.15);
+    box-shadow:0 5px 15px rgba(0,0,0,.16);border-radius:18px;padding:8px 12px;
+    color:#4b3523;font-weight:900;font-size:clamp(14px,3vw,22px)
+  }
+  .levels{
+    position:fixed;z-index:12;right:8px;top:76px;display:flex;flex-direction:column;gap:7px
+  }
+  .levels button,.restart{
+    border:0;border-radius:50%;width:58px;height:58px;font-size:26px;font-weight:900;color:white;
+    box-shadow:0 5px 0 rgba(0,0,0,.28),0 8px 14px rgba(0,0,0,.18);cursor:pointer
+  }
+  .levels button:active,.restart:active{transform:translateY(4px);box-shadow:0 1px 0 rgba(0,0,0,.28)}
+  .easy{background:linear-gradient(#72da7c,#37a447)}
+  .medium{background:linear-gradient(#63bff1,#2786c1)}
+  .hard{background:linear-gradient(#f07c72,#c83d34)}
+  .restart{
+    position:fixed;z-index:12;right:8px;bottom:max(20px,env(safe-area-inset-bottom));
+    background:linear-gradient(#e4aa65,#a96b2e)
+  }
+  .tip{
+    position:fixed;z-index:11;left:10px;top:76px;width:min(255px,62vw);
+    background:rgba(255,255,255,.94);border-radius:17px;padding:10px 12px;
+    color:#4b3523;font-size:13px;font-weight:800;line-height:1.25;
+    box-shadow:0 5px 15px rgba(0,0,0,.16);pointer-events:none
+  }
+  .win{
+    position:fixed;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%) scale(.8);
+    width:min(88vw,480px);background:white;border-radius:28px;padding:25px;text-align:center;
+    color:#4b3523;box-shadow:0 20px 60px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:.2s
+  }
+  .win.show{opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
+  .win .stars{font-size:48px}
+  .win h2{font-size:34px;margin:6px}
+  .win button{
+    border:0;border-radius:50%;width:76px;height:76px;font-size:36px;color:white;
+    background:linear-gradient(#72da7c,#37a447);box-shadow:0 6px 0 #23742f;cursor:pointer
+  }
+  @media(max-width:560px){
+    .tip{font-size:11px;top:70px}
+    .levels{top:70px}
+    .levels button,.restart{width:52px;height:52px;font-size:23px}
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="canvas"></canvas>
+
+  <div class="hud">
+    <div class="pill">🟤 Drewniany Tor</div>
+    <div class="pill">🏁 <span id="score">0</span>/<span id="target">6</span></div>
+  </div>
+
+  <div class="tip" id="tip">Dotknij migającej przeszkody, aby ją usunąć.</div>
+
+  <div class="levels">
+    <button class="easy" data-level="1" aria-label="Poziom łatwy">●</button>
+    <button class="medium" data-level="2" aria-label="Poziom średni">●●</button>
+    <button class="hard" data-level="3" aria-label="Poziom trudny">●●●</button>
+  </div>
+
+  <button class="restart" id="restart" aria-label="Uruchom ponownie">↻</button>
+
+  <div class="win" id="win">
+    <div class="stars">⭐ ⭐ ⭐</div>
+    <h2>Brawo!</h2>
+    <p>Wszystkie kulki dotarły do mety.</p>
+    <button id="again" aria-label="Zagraj ponownie">▶</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const targetEl = document.getElementById('target');
+  const tipEl = document.getElementById('tip');
+  const winEl = document.getElementById('win');
+
+  let W = 0, H = 0, DPR = 1;
+  let level = 1;
+  let balls = [];
+  let obstacles = [];
+  let path = [];
+  let pathLengths = [];
+  let totalLength = 0;
+  let score = 0;
+  let lastTime = performance.now();
+  let finished = false;
+  let pulse = 0;
+
+  const colors = ['#f4ce34','#38ad70','#8d5bd1','#f39738','#3a9ed1','#ed6c4e','#ec4f80'];
+  const wood = '#cba776';
+  const woodDark = '#895f38';
+  const groove = '#946941';
+  const grooveLight = '#b78455';
+
+  const settings = {
+    1: {balls:6, speed:72, obstacles:2, spacing:32},
+    2: {balls:9, speed:86, obstacles:3, spacing:29},
+    3: {balls:12, speed:100, obstacles:4, spacing:26}
+  };
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    startLevel(level);
+  }
+
+  function makePath() {
+    const boardW = Math.min(W * 0.78, 690);
+    const boardH = Math.min(H * 0.70, 690);
+    const bx = W / 2;
+    const by = H * 0.54;
+    const left = bx - boardW / 2 + 34;
+    const right = bx + boardW / 2 - 34;
+    const top = by - boardH / 2 + 42;
+    const bottom = by + boardH / 2 - 46;
+
+    const rows = level === 1 ? 4 : level === 2 ? 5 : 6;
+    const rowGap = (bottom - top) / rows;
+    const pts = [];
+
+    pts.push({x:left + 10, y:top});
+    pts.push({x:right - 35, y:top + 12});
+
+    for (let r = 0; r < rows; r++) {
+      const y = top + 45 + r * rowGap;
+      const rightward = r % 2 === 0;
+      const startX = rightward ? left + 25 : right - 25;
+      const endX = rightward ? right - 25 : left + 25;
+
+      if (r === 0) {
+        pts.push({x:startX, y:y});
+      } else {
+        pts.push({x:startX, y:y - 24});
+      }
+
+      const steps = 9;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        pts.push({
+          x:startX + (endX - startX) * t,
+          y:y + Math.sin(t * Math.PI) * 5
+        });
+      }
+
+      if (r < rows - 1) {
+        const turnX = endX;
+        const nextY = top + 45 + (r + 1) * rowGap;
+        const side = rightward ? 1 : -1;
+        const radius = Math.min(34, rowGap * 0.33);
+        const cx = turnX - side * radius;
+        const cy = (y + nextY) / 2;
+
+        for (let i = 1; i <= 10; i++) {
+          const a = -Math.PI / 2 + (i / 10) * Math.PI;
+          pts.push({
+            x:cx + side * Math.cos(a) * radius,
+            y:cy + Math.sin(a) * radius
+          });
+        }
+      }
+    }
+
+    pts.push({x:W / 2 + boardW * 0.18, y:bottom + 2});
+    pts.push({x:W / 2 + boardW * 0.30, y:bottom + 18});
+
+    return {
+      points: pts,
+      board:{x:bx,y:by,w:boardW,h:boardH,left,right,top,bottom}
+    };
+  }
+
+  function buildLengths() {
+    pathLengths = [0];
+    totalLength = 0;
+    for (let i = 1; i < path.length; i++) {
+      const dx = path[i].x - path[i-1].x;
+      const dy = path[i].y - path[i-1].y;
+      totalLength += Math.hypot(dx, dy);
+      pathLengths.push(totalLength);
+    }
+  }
+
+  function pointAt(distance) {
+    const d = Math.max(0, Math.min(totalLength, distance));
+    let i = 1;
+    while (i < pathLengths.length && pathLengths[i] < d) i++;
+    if (i >= path.length) return {...path[path.length - 1]};
+    const d0 = pathLengths[i-1];
+    const d1 = pathLengths[i];
+    const t = d1 === d0 ? 0 : (d - d0) / (d1 - d0);
+    return {
+      x:path[i-1].x + (path[i].x - path[i-1].x) * t,
+      y:path[i-1].y + (path[i].y - path[i-1].y) * t
+    };
+  }
+
+  function startLevel(newLevel) {
+    level = newLevel;
+    const built = makePath();
+    path = built.points;
+    window.boardData = built.board;
+    buildLengths();
+
+    const cfg = settings[level];
+    balls = [];
+    obstacles = [];
+    score = 0;
+    finished = false;
+    scoreEl.textContent = '0';
+    targetEl.textContent = cfg.balls;
+    winEl.classList.remove('show');
+
+    for (let i = 0; i < cfg.balls; i++) {
+      balls.push({
+        d: -i * cfg.spacing,
+        color: colors[i % colors.length],
+        radius: level === 3 ? 10 : 12,
+        done:false
+      });
+    }
+
+    const fractions = level === 1
+      ? [0.28, 0.66]
+      : level === 2
+      ? [0.21, 0.49, 0.76]
+      : [0.17, 0.39, 0.61, 0.82];
+
+    obstacles = fractions.slice(0, cfg.obstacles).map((f, i) => ({
+      d:totalLength * f,
+      removed:false,
+      type:i % 3,
+      pulseOffset:i * 0.8
+    }));
+
+    tipEl.textContent = 'Dotknij migającej przeszkody, aby ją usunąć.';
+  }
+
+  function nearestBlockingObstacle(ballD) {
+    for (const obstacle of obstacles) {
+      if (!obstacle.removed && obstacle.d >= ballD - 5) return obstacle;
+    }
+    return null;
+  }
+
+  function update(dt) {
+    if (finished) return;
+    const speed = settings[level].speed;
+    const stopGap = level === 3 ? 18 : 22;
+
+    for (let i = 0; i < balls.length; i++) {
+      const ball = balls[i];
+      if (ball.done) continue;
+
+      let maxD = totalLength;
+      const block = nearestBlockingObstacle(ball.d);
+      if (block) maxD = block.d - stopGap - i * 0.25;
+
+      if (i > 0) {
+        maxD = Math.min(maxD, balls[i-1].d - settings[level].spacing);
+      }
+
+      ball.d = Math.min(ball.d + speed * dt, maxD);
+
+      if (ball.d >= totalLength - 3) {
+        ball.done = true;
+        score++;
+        scoreEl.textContent = String(score);
+      }
+    }
+
+    if (score === balls.length && balls.length > 0) {
+      finished = true;
+      setTimeout(() => winEl.classList.add('show'), 350);
+    }
+  }
+
+  function roundedRect(x,y,w,h,r) {
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function drawBoard() {
+    const b = window.boardData;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.20)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 8;
+    roundedRect(b.x-b.w/2,b.y-b.h/2,b.w,b.h,28);
+    ctx.fillStyle = wood;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = woodDark;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(path[0].x,path[0].y);
+    for(let i=1;i<path.length;i++) ctx.lineTo(path[i].x,path[i].y);
+    ctx.strokeStyle = woodDark;
+    ctx.lineWidth = 42;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(path[0].x,path[0].y);
+    for(let i=1;i<path.length;i++) ctx.lineTo(path[i].x,path[i].y);
+    ctx.strokeStyle = groove;
+    ctx.lineWidth = 30;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(path[0].x,path[0].y);
+    for(let i=1;i<path.length;i++) ctx.lineTo(path[i].x,path[i].y);
+    ctx.strokeStyle = grooveLight;
+    ctx.lineWidth = 18;
+    ctx.stroke();
+    ctx.restore();
+
+    // Okrągła miska na jednym fragmencie toru — dekoracyjna, kulki przechodzą po łuku.
+    const bowlPoint = pointAt(totalLength * 0.52);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bowlPoint.x,bowlPoint.y,38,0,Math.PI*2);
+    ctx.fillStyle='#b78656';
+    ctx.fill();
+    ctx.lineWidth=7;
+    ctx.strokeStyle=woodDark;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(bowlPoint.x,bowlPoint.y,23,0,Math.PI*2);
+    ctx.strokeStyle='#8e633e';
+    ctx.lineWidth=5;
+    ctx.stroke();
+    ctx.restore();
+
+    // Meta.
+    const finish = pointAt(totalLength);
+    ctx.save();
+    ctx.font='34px Arial';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText('🏁',finish.x,finish.y-34);
+    ctx.restore();
+  }
+
+  function drawObstacle(obstacle) {
+    if (obstacle.removed) return;
+    const p = pointAt(obstacle.d);
+    const glow = 0.5 + 0.5 * Math.sin(pulse * 5 + obstacle.pulseOffset);
+
+    ctx.save();
+    ctx.translate(p.x,p.y);
+    ctx.shadowColor = `rgba(255,215,0,${0.45 + glow*0.45})`;
+    ctx.shadowBlur = 14 + glow*13;
+
+    if (obstacle.type === 0) {
+      // Skrzynia.
+      roundedRect(-24,-24,48,48,7);
+      ctx.fillStyle='#9d642f';ctx.fill();
+      ctx.lineWidth=4;ctx.strokeStyle='#613a1c';ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-20,-20);ctx.lineTo(20,20);
+      ctx.moveTo(20,-20);ctx.lineTo(-20,20);
+      ctx.stroke();
+    } else if (obstacle.type === 1) {
+      // Czerwony klocek.
+      roundedRect(-27,-18,54,36,8);
+      ctx.fillStyle='#db554d';ctx.fill();
+      ctx.lineWidth=4;ctx.strokeStyle='#8f2925';ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0,0,7,0,Math.PI*2);
+      ctx.fillStyle='#ffd95b';ctx.fill();
+    } else {
+      // Kamień.
+      ctx.beginPath();
+      ctx.moveTo(-25,15);ctx.lineTo(-19,-12);ctx.lineTo(-5,-25);
+      ctx.lineTo(18,-18);ctx.lineTo(27,8);ctx.lineTo(12,23);ctx.lineTo(-12,24);
+      ctx.closePath();
+      ctx.fillStyle='#777b80';ctx.fill();
+      ctx.lineWidth=4;ctx.strokeStyle='#4d5054';ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawBalls() {
+    for (const ball of balls) {
+      if (ball.done || ball.d < 0) continue;
+      const p = pointAt(ball.d);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,ball.radius,0,Math.PI*2);
+      const grad=ctx.createRadialGradient(p.x-4,p.y-5,2,p.x,p.y,ball.radius);
+      grad.addColorStop(0,'#ffffff');
+      grad.addColorStop(.22,ball.color);
+      grad.addColorStop(1,ball.color);
+      ctx.fillStyle=grad;
+      ctx.shadowColor='rgba(0,0,0,.28)';
+      ctx.shadowBlur=6;
+      ctx.shadowOffsetY=3;
+      ctx.fill();
+      ctx.lineWidth=2;
+      ctx.strokeStyle='rgba(255,255,255,.8)';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+    drawBoard();
+    for (const obstacle of obstacles) drawObstacle(obstacle);
+    drawBalls();
+  }
+
+  function frame(now) {
+    const dt = Math.min((now-lastTime)/1000,0.04);
+    lastTime=now;
+    pulse += dt;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function handlePointer(ev) {
+    ev.preventDefault();
+    const rect=canvas.getBoundingClientRect();
+    const x=(ev.clientX-rect.left)*(W/rect.width);
+    const y=(ev.clientY-rect.top)*(H/rect.height);
+
+    for (const obstacle of obstacles) {
+      if (obstacle.removed) continue;
+      const p=pointAt(obstacle.d);
+      if (Math.hypot(x-p.x,y-p.y) <= 48) {
+        obstacle.removed=true;
+        tipEl.textContent='Brawo! Dotknij następnej migającej przeszkody.';
+        return;
+      }
+    }
+  }
+
+  canvas.addEventListener('pointerdown',handlePointer,{passive:false});
+  document.getElementById('restart').addEventListener('click',()=>startLevel(level));
+  document.getElementById('again').addEventListener('click',()=>startLevel(level));
+  document.querySelectorAll('[data-level]').forEach(btn=>{
+    btn.addEventListener('click',()=>startLevel(Number(btn.dataset.level)));
+  });
+  window.addEventListener('resize',resize);
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
